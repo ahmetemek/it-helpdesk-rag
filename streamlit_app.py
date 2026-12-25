@@ -50,7 +50,7 @@ if st.button("Çözüm Ara", type="primary") and question.strip():
         )
 
         response = gemini_client.models.generate_content(
-            model="gemini-3.5-flash-lite"
+            model="gemini-3.5-flash-lite",
             contents=f"Bağlam Kayıtları:\n{context}\n\nKullanıcı Sorunu: {question}",
             config=types.GenerateContentConfig(system_instruction=system_prompt, temperature=0.2)
         )
