@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IT Helpdesk RAG Asistanı</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-6 py-4">
+    <div class="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold text-indigo-400">IT Helpdesk RAG Hafızası</h1>
+        <p class="text-xs text-slate-400">18.534 Geçmiş Arıza Kaydı Üzerinden Semantik Çözüm Motoru</p>
+      </div>
+      <select id="category" class="bg-slate-800 border border-slate-700 text-sm rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500">
+        <option value="ALL">Tüm Kategoriler</option>
+        <option value="Technical Support">Technical Support</option>
+        <option value="IT Support">IT Support</option>
+        <option value="Service Outages and Maintenance">Service Outages & Maintenance</option>
+        <option value="Product Support">Product Support</option>
+        <option value="Customer Service">Customer Service</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-4xl w-full mx-auto px-6 py-8 space-y-6">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-lg">
+      <label class="block text-sm font-medium text-slate-300 mb-2">Arıza veya Teknik Sorun Açıklaması</label>
+      <textarea id="question" rows="3" placeholder="Örn: VPN bağlantısı kuruluyor ama şirket içi sunuculara ping atamıyorum, DNS hatası alıyorum..."
+        class="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"></textarea>
+      <div class="mt-3 flex items-center justify-between">
+        <span class="text-xs text-slate-500">Çok dilli vektör arama (TR / EN / DE) aktif</span>
+        <button id="askBtn" onclick="askHelpdesk()"
+          class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-5 py-2.5 rounded-lg transition">
+          Çözüm Ara
+        </button>
+      </div>
+    </div>
+
+    <div id="loading" class="hidden text-center py-8">
+      <div class="inline-block animate-spin rounded-full h-8 w-8 border-4 border-indigo-500 border-t-transparent"></div>
+      <p class="text-sm text-slate-400 mt-2">Vektör veritabanı taranıyor ve çözüm üretiliyor...</p>
+    </div>
+
+    <div id="resultArea" class="hidden space-y-6">
+      <div class="bg-slate-900 border border-indigo-500/40 rounded-xl p-6 shadow-lg">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-indigo-400 mb-3">Önerilen Çözüm Adımları</h2>
+        <div id="answerText" class="text-slate-200 text-sm leading-relaxed whitespace-pre-line"></div>
+      </div>
+
+      <div>
+        <h3 class="text-sm font-semibold text-slate-400 mb-3">Referans Alınan Geçmiş Kayıtlar</h3>
+        <div id="sourcesList" class="grid gap-3 md:grid-cols-3"></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    async function askHelpdesk() {
+      const question = document.getElementById("question").value.trim();
+      const category = document.getElementById("category").value;
+      if (!question) return;
+
+      document.getElementById("askBtn").disabled = true;
+      document.getElementById("loading").classList.remove("hidden");
+      document.getElementById("resultArea").classList.add("hidden");
+
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, category, top_k: 3 })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Sunucu hatası");
+
+        document.getElementById("answerText").textContent = data.answer;
+        const sourcesList = document.getElementById("sourcesList");
+        sourcesList.innerHTML = "";
+
+        data.sources.forEach(src => {
+          const card = document.createElement("div");
+          card.className = "bg-slate-900 border border-slate-800 rounded-lg p-4 text-xs space-y-2";
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-2 py-0.5 rounded bg-slate-800 text-indigo-300 font-medium">${src.category}</span>
+              <span class="text-emerald-400 font-semibold">%${src.score} Eşleşme</span>
+            </div>
+            <div class="font-semibold text-slate-200 line-clamp-1">${src.subject}</div>
+            <p class="text-slate-400 line-clamp-4">${src.content}</p>
+          `;
+          sourcesList.appendChild(card);
+        });
+
+        document.getElementById("resultArea").classList.remove("hidden");
+      } catch (err) {
+        alert("Hata: " + err.message);
+      } finally {
+        document.getElementById("askBtn").disabled = false;
+        document.getElementById("loading").classList.add("hidden");
+      }
+    }
+  </script>
+</body>
+</html>
