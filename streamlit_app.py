@@ -1,4 +1,5 @@
 import os
+import json
 import tarfile
 import chromadb
 import streamlit as st
@@ -28,12 +29,18 @@ st.caption("18.534 Geçmiş Arıza Kaydı Üzerinden Semantik Çözüm Motoru")
 
 col1, col2 = st.columns([3, 1])
 with col1:
-    question = st.text_area("Arıza veya Teknik Sorun Açıklaması", placeholder="Örn: VPN bağlantısı kuruluyor ama şirket içi sunuculara erişemiyorum...")
+    question = st.text_area(
+        "Arıza veya Teknik Sorun Açıklaması",
+        placeholder="Örn: Veri analizi paneli geceleri kendi kendine çöküyor ve sunucuyu yeniden başlatmak sorunu çözmüyor..."
+    )
 with col2:
-    category = st.selectbox("Departman Filtresi", ["Tüm Kategoriler", "Technical Support", "IT Support", "Service Outages and Maintenance", "Product Support", "Customer Service"])
+    category = st.selectbox(
+        "Departman Filtresi",
+        ["Tüm Kategoriler", "Technical Support", "IT Support", "Service Outages and Maintenance", "Product Support", "Customer Service"]
+    )
 
 if st.button("Çözüm Ara", type="primary") and question.strip():
-    with st.spinner("Vektör veritabanı taranıyor..."):
+    with st.spinner("Vektör veritabanı taranıyor ve kayıtlar Türkçeye çevriliyor..."):
         q_emb = embed_model.encode([question]).tolist()
         where_filter = {"category": category} if category != "Tüm Kategoriler" else None
         results = collection.query(query_embeddings=q_emb, n_results=3, where=where_filter)
@@ -42,25 +49,38 @@ if st.button("Çözüm Ara", type="primary") and question.strip():
         metas = results["metadatas"][0]
         dists = results["distances"][0]
 
-        context = "\n\n---\n\n".join(docs)
+        numbered_docs = "\n\n".join(
+            [f"[Kayıt {i+1}] Konu: {m.get('subject', '')}\nİçerik: {d[:500]}" for i, (d, m) in enumerate(zip(docs, metas))]
+        )
+
         system_prompt = (
-            "Sen kurumsal bir IT Helpdesk asistanısın. Yalnızca aşağıda verilen geçmiş arıza kayıtlarına "
-            "dayanarak Türkçe, net ve adım adım çözüm sun. Kayıtlarda çözüm yoksa tahmin yürütme ve "
-            "'Bu arıza bilgi bankasında yer almıyor, L2 Sistem/Ağ ekibine yönlendirilmelidir.' de."
+            "Sen kurumsal bir IT Helpdesk asistanısın. Sana verilen İngilizce/Almanca geçmiş arıza kayıtlarını analiz et ve "
+            "yalnızca geçerli bir JSON döndür. JSON şeması şu şekilde olmalı:\n"
+            '{"solution": "Kullanıcının sorununa geçmiş kayıtlara dayanarak Türkçe, net ve adım adım çözüm önerisi (kayıtlar sorunla tamamen alakasızsa bunu belirtip temel L1 kontrol adımlarını yaz ve L2 ekibine yönlendir)", '
+            '"translated_cards": [{"title": "Kayıt 1 Türkçe başlık", "summary": "Kayıt 1 Türkçe kısa özeti"}, {"title": "Kayıt 2 Türkçe başlık", "summary": "Kayıt 2 Türkçe kısa özeti"}, {"title": "Kayıt 3 Türkçe başlık", "summary": "Kayıt 3 Türkçe kısa özeti"}]}'
         )
 
         response = gemini_client.models.generate_content(
             model="gemini-3.5-flash-lite",
-            contents=f"Bağlam Kayıtları:\n{context}\n\nKullanıcı Sorunu: {question}",
-            config=types.GenerateContentConfig(system_instruction=system_prompt, temperature=0.2)
+            contents=f"Geçmiş Kayıtlar:\n{numbered_docs}\n\nKullanıcı Sorunu: {question}",
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                temperature=0.2,
+                response_mime_type="application/json"
+            )
         )
 
-        st.subheader("Önerilen Çözüm Adımları")
-        st.markdown(response.text)
+        parsed = json.loads(response.text)
+        cards = parsed.get("translated_cards", [])
 
-        st.subheader("Referans Alınan Geçmiş Kayıtlar")
+        st.subheader("Önerilen Çözüm Adımları")
+        st.markdown(parsed.get("solution", ""))
+
+        st.subheader("Referans Alınan Geçmiş Kayıtlar (Türkçe Özet)")
         cols = st.columns(3)
         for idx, (doc, meta, dist) in enumerate(zip(docs, metas, dists)):
             score = round(max(0, 1 - dist) * 100, 1)
+            tr_title = cards[idx]["title"] if idx < len(cards) else meta.get("subject", "Destek Kaydı")
+            tr_summary = cards[idx]["summary"] if idx < len(cards) else doc[:240]
             with cols[idx]:
-                st.info(f"**{meta.get('category', 'Genel')}** | **%{score} Eşleşme**\n\n**{meta.get('subject', '')}**\n\n{doc[:260]}...")
+                st.info(f"**{meta.get('category', 'Genel')}** | **%{score} Eşleşme**\n\n**{tr_title}**\n\n{tr_summary}")
