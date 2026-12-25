@@ -6,12 +6,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
-from groq import Groq
+from google import genai
+from google.genai import types
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# Konteyner ilk açıldığında sıkıştırılmış vektör veritabanını çıkar
 if not os.path.exists("./chroma_db") and os.path.exists("chroma_db.tar.gz"):
     with tarfile.open("chroma_db.tar.gz", "r:gz") as tar:
         tar.extractall(path=".")
@@ -22,7 +22,7 @@ embed_model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
 chroma_client = chromadb.PersistentClient(path="./chroma_db")
 collection = chroma_client.get_collection(name="it_helpdesk_tickets")
 
-groq_client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
+gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 class QueryRequest(BaseModel):
     question: str
@@ -54,13 +54,13 @@ async def ask_helpdesk(req: QueryRequest):
         "'Bu arıza bilgi bankasında yer almıyor, L2 Sistem/Ağ ekibine yönlendirilmelidir.' de."
     )
 
-    completion = groq_client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Bağlam Kayıtları:\n{context}\n\nKullanıcı Sorunu: {req.question}"}
-        ],
-        temperature=0.2
+    response = gemini_client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=f"Bağlam Kayıtları:\n{context}\n\nKullanıcı Sorunu: {req.question}",
+        config=types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=0.2
+        )
     )
 
     sources = [
@@ -75,7 +75,7 @@ async def ask_helpdesk(req: QueryRequest):
     ]
 
     return {
-        "answer": completion.choices[0].message.content,
+        "answer": response.text,
         "sources": sources
     }
 
